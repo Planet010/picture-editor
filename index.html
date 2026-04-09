@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>富士胶片模拟 · 修图实验室</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            user-select: none;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: #1a1a1a;
+            color: #e0e0e0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 12px;
+        }
+
+        .app {
+            max-width: 900px;
+            width: 100%;
+            background: #2a2a2a;
+            border-radius: 28px;
+            padding: 20px 16px 24px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        /* 预览区 */
+        .preview-container {
+            position: relative;
+            background: #0f0f0f;
+            border-radius: 20px;
+            overflow: hidden;
+            aspect-ratio: 1 / 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #3a3a3a;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            touch-action: none;  /* 防止长按时滚动 */
+        }
+
+        .preview-placeholder {
+            color: #888;
+            font-size: 1.1rem;
+            text-align: center;
+            padding: 20px;
+        }
+
+        /* 工具栏 (撤销/重做/导出) */
+        .toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 10px;
+        }
+
+        .btn {
+            background: #3a3a3a;
+            border: none;
+            color: #f0f0f0;
+            padding: 10px 18px;
+            border-radius: 40px;
+            font-size: 1rem;
+            font-weight: 500;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: all 0.15s;
+            border: 0.5px solid #555;
+        }
+
+        .btn:active {
+            background: #505050;
+            transform: scale(0.96);
+        }
+
+        .btn:disabled {
+            opacity: 0.4;
+            pointer-events: none;
+        }
+
+        .btn.primary {
+            background: #0071e3;
+            border-color: #0077ed;
+        }
+
+        /* 胶片模拟条 */
+        .film-strip {
+            overflow-x: auto;
+            display: flex;
+            gap: 14px;
+            padding: 8px 2px 12px;
+            scrollbar-width: thin;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .film-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            min-width: 72px;
+            cursor: pointer;
+            opacity: 0.7;
+            transition: opacity 0.2s;
+        }
+
+        .film-item.active {
+            opacity: 1;
+        }
+
+        .film-badge {
+            width: 60px;
+            height: 60px;
+            border-radius: 30px;
+            background: #3d3d3d;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            color: white;
+            border: 2px solid transparent;
+            transition: border 0.1s;
+        }
+
+        .film-item.active .film-badge {
+            border-color: #0071e3;
+            background: #4a4a4a;
+        }
+
+        .film-label {
+            font-size: 0.75rem;
+            text-align: center;
+            color: #bbb;
+        }
+
+        /* 调节面板 */
+        .adjust-panel {
+            background: #1f1f1f;
+            border-radius: 20px;
+            padding: 16px 12px;
+            max-height: 320px;
+            overflow-y: auto;
+        }
+
+        .slider-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 18px;
+        }
+
+        .slider-label {
+            width: 80px;
+            font-size: 0.9rem;
+            color: #ccc;
+        }
+
+        .slider-value {
+            width: 60px;
+            text-align: right;
+            font-size: 0.85rem;
+            color: #aaa;
+            font-variant-numeric: tabular-nums;
+        }
+
+        input[type="range"] {
+            flex: 1;
+            height: 5px;
+            -webkit-appearance: none;
+            background: #4a4a4a;
+            border-radius: 10px;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 22px;
+            height: 22px;
+            background: #e0e0e0;
+            border-radius: 22px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+            border: 1px solid #888;
+            cursor: grab;
+        }
+
+        /* 文件上传隐藏 */
+        #file-input, #lut-upload {
+            display: none;
+        }
+
+        .upload-area {
+            margin-top: 8px;
+            display: flex;
+            gap: 10px;
+        }
+
+        .footer-note {
+            text-align: center;
+            font-size: 0.75rem;
+            color: #777;
+            margin-top: 4px;
+        }
+    </style>
+</head>
+<body>
+<div class="app">
+    <!-- 顶部工具栏 -->
+    <div class="toolbar">
+        <div class="btn-group">
+            <button class="btn" id="undoBtn" title="撤销 (Ctrl+Z)">↩️ 撤销</button>
+            <button class="btn" id="redoBtn" title="重做 (Ctrl+Y)">↪️ 重做</button>
+        </div>
+        <div class="btn-group">
+            <button class="btn primary" id="exportBtn">⬇️ 导出</button>
+            <button class="btn" id="uploadBtn">📂 选择照片</button>
+        </div>
+    </div>
+
+    <!-- 预览区 (长按对比原图) -->
+    <div class="preview-container" id="previewContainer">
+        <canvas id="canvas"></canvas>
+        <div id="placeholder" class="preview-placeholder">点击「选择照片」开始</div>
+    </div>
+
+    <!-- 胶片模拟横向滚动 (含LUT上传) -->
+    <div style="margin-top: 4px;">
+        <div style="display: flex; justify-content: space-between; padding: 0 6px;">
+            <span style="font-weight: 600;">🎞️ 胶片模拟</span>
+            <label for="lut-upload" style="cursor: pointer; color: #5e9cff; font-size:0.9rem;">📁 加载.cube LUT</label>
+        </div>
+        <div class="film-strip" id="filmList">
+            <!-- 动态生成 JS 填充 -->
+        </div>
+    </div>
+
+    <!-- 基础调节 -->
+    <div class="adjust-panel" id="adjustPanel">
+        <!-- 动态生成滑块 -->
+    </div>
+    <div class="footer-note">
+        长按图片对比原图 · 所有调节实时生效
+    </div>
+</div>
+
+<input type="file" id="file-input" accept="image/jpeg,image/png,image/heic,image/webp">
+<input type="file" id="lut-upload" accept=".cube,.CUBE">
+
+<script>
+    (function(){
+        "use strict";
+
+        // ---------- DOM 元素 ----------
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const fileInput = document.getElementById('file-input');
+        const lutUpload = document.getElementById('lut-upload');
+        const placeholder = document.getElementById('placeholder');
+        const undoBtn = document.getElementById('undoBtn');
+        const redoBtn = document.getElementById('redoBtn');
+        const exportBtn = document.getElementById('exportBtn');
+        const uploadBtn = document.getElementById('uploadBtn');
+        const previewContainer = document.getElementById('previewContainer');
+
+        // ---------- 状态 ----------
+        let originalImage = null;                // Image 对象 (原始)
+        let originalImageData = null;            // 原始像素数据
+        let currentImageData = null;             // 当前编辑后像素
+        
+        // 参数
+        const params = {
+            exposure: 0,        // -2..2
+            contrast: 0,        // -50..50
+            highlights: 0,      // -50..50
+            shadows: 0,         // -50..50
+            saturation: 1,      // 0..2
+            temperature: 0,     // -3000..3000
+            sharpness: 0,       // 0..1
+            grain: 0,           // 0..0.3
+            filmIndex: 0,       // 0=无
+        };
+
+        // 历史记录 (保存参数快照)
+        const history = [];
+        let historyIndex = -1;
+        const MAX_HISTORY = 30;
+
+        // 胶片模拟定义 (内置8种风格模拟，用户可覆盖)
+        const filmPresets = [
+            { name: '无滤镜', index: 0 },
+            { name: 'Provia', index: 1, desc: '标准' },
+            { name: 'Velvia', index: 2, desc: '鲜艳' },
+            { name: 'Astia', index: 3, desc: '柔和' },
+            { name: 'Classic Chrome', index: 4, desc: '经典负片' },
+            { name: 'PRO Neg. Hi', index: 5 },
+            { name: 'PRO Neg. Std', index: 6 },
+            { name: 'Acros', index: 7, desc: '黑白' },
+            { name: 'Eterna', index: 8, desc: '电影' },
+        ];
+
+        // 用户自定义 LUT (3D LUT 数据，默认null)
+        let customLUT = null;          // { data: Float32Array, size: 33 } 
+        let activeFilmIndex = 0;
+
+        // 用于长按显示原图
+        let isShowingOriginal = false;
+        let longPressTimer = null;
+
+        // 处理中标记 (防止并发)
+        let processing = false;
+        let pendingUpdate = false;
+
+        // ---------- 初始化界面 ----------
+        function buildUI() {
+            // 胶片模拟按钮
+            const filmStrip = document.getElementById('filmList');
+            filmStrip.innerHTML = '';
+            filmPresets.forEach(preset => {
+                const div = document.createElement('div');
+                div.className = `film-item ${preset.index === params.filmIndex ? 'active' : ''}`;
+                div.dataset.index = preset.index;
+                div.innerHTML = `
+                    <div class="film-badge">${preset.name.substring(0,2)}</div>
+                    <span class="film-label">${preset.name}</span>
+                `;
+                div.addEventListener('click', () => {
+                    setFilmIndex(preset.index);
+                });
+                filmStrip.appendChild(div);
+            });
+
+            // 调节滑块
+            const panel = document.getElementById('adjustPanel');
+            const sliders = [
+                { name: '曝光度', param: 'exposure', min: -2, max: 2, step: 0.05, default: 0, unit: '' },
+                { name: '对比度', param: 'contrast', min: -50, max: 50, step: 1, default: 0, unit: '' },
+                { name: '高光', param: 'highlights', min: -50, max: 50, step: 1, default: 0, unit: '' },
+                { name: '阴影', param: 'shadows', min: -50, max: 50, step: 1, default: 0, unit: '' },
+                { name: '饱和度', param: 'saturation', min: 0, max: 2, step: 0.05, default: 1, unit: '' },
+                { name: '色温', param: 'temperature', min: -3000, max: 3000, step: 50, default: 0, unit: 'K' },
+                { name: '锐化', param: 'sharpness', min: 0, max: 1, step: 0.05, default: 0, unit: '' },
+                { name: '颗粒', param: 'grain', min: 0, max: 0.3, step: 0.01, default: 0, unit: '' },
+            ];
+            panel.innerHTML = '';
+            sliders.forEach(s => {
+                const row = document.createElement('div');
+                row.className = 'slider-row';
+                const valDisplay = params[s.param] + (s.unit ? ' ' + s.unit : '');
+                row.innerHTML = `
+                    <span class="slider-label">${s.name}</span>
+                    <input type="range" id="slider-${s.param}" min="${s.min}" max="${s.max}" step="${s.step}" value="${params[s.param]}">
+                    <span class="slider-value" id="val-${s.param}">${valDisplay}</span>
+                `;
+                panel.appendChild(row);
+                const input = row.querySelector('input');
+                const span = row.querySelector('.slider-value');
+                input.addEventListener('input', (e) => {
+                    const newVal = parseFloat(e.target.value);
+                    params[s.param] = newVal;
+                    span.textContent = newVal + (s.unit ? ' ' + s.unit : '');
+                    scheduleUpdate();
+                });
+            });
+        }
+
+        // 更新胶片激活样式
+        function updateFilmActiveStyle() {
+            document.querySelectorAll('.film-item').forEach(el => {
+                const idx = parseInt(el.dataset.index);
+                if (idx === params.filmIndex) el.classList.add('active');
+                else el.classList.remove('active');
+            });
+        }
+
+        function setFilmIndex(index) {
+            params.filmIndex = index;
+            updateFilmActiveStyle();
+            scheduleUpdate();
+        }
+
+        // ---------- 图片加载 ----------
+        function loadImageFromFile(file) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    // 设定canvas尺寸保持比例
+                    const maxDim = 1200; // 限制处理尺寸保证性能
+                    let width = img.width, height = img.height;
+                    if (width > maxDim || height > maxDim) {
+                        const ratio = Math.min(maxDim/width, maxDim/height);
+                        width = Math.floor(width * ratio);
+                        height = Math.floor(height * ratio);
+                    }
+                    canvas.width = width;
+                    canvas.height = height;
+                    
+                    ctx.clearRect(0, 0, width, height);
+                    ctx.drawImage(img, 0, 0, width, height);
+                    originalImageData = ctx.getImageData(0, 0, width, height);
+                    originalImage = img;
+                    
+                    // 重置参数为默认
+                    resetParamsToDefault();
+                    
+                    placeholder.style.display = 'none';
+                    canvas.style.display = 'block';
+                    
+                    // 重置历史
+                    history.length = 0;
+                    pushHistory();
+                    
+                    // 首次渲染
+                    applyAllFilters();
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function resetParamsToDefault() {
+            params.exposure = 0;
+            params.contrast = 0;
+            params.highlights = 0;
+            params.shadows = 0;
+            params.saturation = 1;
+            params.temperature = 0;
+            params.sharpness = 0;
+            params.grain = 0;
+            params.filmIndex = 0;
+            updateSlidersUI();
+            updateFilmActiveStyle();
+        }
+
+        function updateSlidersUI() {
+            document.querySelectorAll('input[type=range]').forEach(input => {
+                const param = input.id.replace('slider-', '');
+                if (params.hasOwnProperty(param)) {
+                    input.value = params[param];
+                    const span = document.getElementById(`val-${param}`);
+                    if (span) {
+                        let unit = '';
+                        if (param === 'temperature') unit = ' K';
+                        span.textContent = params[param] + unit;
+                    }
+                }
+            });
+        }
+
+        // ---------- 历史管理 ----------
+        function pushHistory() {
+            const snapshot = { ...params };
+            // 如果当前不在历史末尾，删除后续
+            if (historyIndex < history.length - 1) {
+                history.splice(historyIndex + 1);
+            }
+            history.push(snapshot);
+            if (history.length > MAX_HISTORY) {
+                history.shift();
+            } else {
+                historyIndex = history.length - 1;
+            }
+            updateUndoRedoButtons();
+        }
+
+        function undo() {
+            if (historyIndex > 0) {
+                historyIndex--;
+                loadSnapshot(history[historyIndex]);
+            }
+        }
+
+        function redo() {
+            if (historyIndex < history.length - 1) {
+                historyIndex++;
+                loadSnapshot(history[historyIndex]);
+            }
+        }
+
+        function loadSnapshot(snapshot) {
+            Object.assign(params, snapshot);
+            updateSlidersUI();
+            updateFilmActiveStyle();
+            applyAllFilters();
+            updateUndoRedoButtons();
+        }
+
+        function updateUndoRedoButtons() {
+            undoBtn.disabled = (historyIndex <= 0);
+            redoBtn.disabled = (historyIndex >= history.length - 1);
+        }
+
+        // ---------- 调度更新 (防抖) ----------
+        let updateTimer = null;
+        function scheduleUpdate() {
+            if (updateTimer) clearTimeout(updateTimer);
+            updateTimer = setTimeout(() => {
+                pushHistory();
+                applyAllFilters();
+                updateTimer = null;
+            }, 30);
+        }
+
+        // ---------- 图像处理核心 (Canvas逐像素) ----------
+        function applyAllFilters() {
+            if (!originalImageData) return;
+            if (processing) {
+                pendingUpdate = true;
+                return;
+            }
+            processing = true;
+            
+            // 复制原始数据
+            const src = originalImageData;
+            const dst = new ImageData(src.width, src.height);
+            
+            // 1. 基本调整 (曝光/对比/饱和度/色温/高光阴影)
+            applyBasicAdjustments(src, dst, params);
+            
+            // 2. 锐化
+            if (params.sharpness > 0) {
+                applySharpen(dst, params.sharpness);
+            }
+            
+            // 3. 颗粒
+            if (params.grain > 0) {
+                applyGrain(dst, params.grain);
+            }
+            
+            // 4. 胶片模拟 (LUT)
+            let finalData = dst;
+            if (params.filmIndex > 0 || customLUT) {
+                finalData = applyLUT(dst, params.filmIndex);
+            }
+            
+            // 绘制到canvas
+            ctx.putImageData(finalData, 0, 0);
+            currentImageData = finalData;
+            
+            processing = false;
+            if (pendingUpdate) {
+                pendingUpdate = false;
+                applyAllFilters();
+            }
+        }
+
+        // 基础调节 (包含高光/阴影简化算法)
+        function applyBasicAdjustments(src, dst, p) {
+            const dataSrc = src.data;
+            const dataDst = dst.data;
+            const len = dataSrc.length;
+            
+            const exposureFactor = Math.pow(2, p.exposure);  // 曝光 EV
+            const contrastFactor = (259 * (p.contrast + 255)) / (255 * (259 - p.contrast)); // 对比度映射
+            const saturation = p.saturation;
+            
+            // 高光/阴影参数映射: -50..50 -> 因子
+            const highlightAdj = 1.0 - p.highlights / 100;
+            const shadowAdj = 1.0 + p.shadows / 100;
+            
+            // 色温: 简单线性调整 R/B
+            const temp = p.temperature / 3000; // -1..1
+            
+            for (let i = 0; i < len; i += 4) {
+                let r = dataSrc[i];
+                let g = dataSrc[i+1];
+                let b = dataSrc[i+2];
+                
+                // 转浮点 0-1
+                let rf = r / 255;
+                let gf = g / 255;
+                let bf = b / 255;
+                
+                // 曝光
+                rf *= exposureFactor;
+                gf *= exposureFactor;
+                bf *= exposureFactor;
+                
+                // 对比度
+                rf = ((rf - 0.5) * contrastFactor) + 0.5;
+                gf = ((gf - 0.5) * contrastFactor) + 0.5;
+                bf = ((bf - 0.5) * contrastFactor) + 0.5;
+                
+                // 饱和度
+                const lum = 0.2126 * rf + 0.7152 * gf + 0.0722 * bf;
+                rf = lum + saturation * (rf - lum);
+                gf = lum + saturation * (gf - lum);
+                bf = lum + saturation * (bf - lum);
+                
+                // 高光/阴影 (简化: 基于亮度)
+                const l = (rf + gf + bf) / 3;
+                if (l > 0.5) {
+                    const adj = 1.0 + (highlightAdj - 1.0) * (l - 0.5) * 2;
+                    rf *= adj; gf *= adj; bf *= adj;
+                } else {
+                    const adj = 1.0 + (shadowAdj - 1.0) * (0.5 - l) * 2;
+                    rf *= adj; gf *= adj; bf *= adj;
+                }
+                
+                // 色温: 暖色增加R减少B, 冷色反之
+                if (temp !== 0) {
+                    if (temp > 0) {
+                        rf = Math.min(1.0, rf * (1 + temp * 0.5));
+                        bf = Math.max(0, bf * (1 - temp * 0.3));
+                    } else {
+                        bf = Math.min(1.0, bf * (1 - temp * 0.5));
+                        rf = Math.max(0, rf * (1 + temp * 0.3));
+                    }
+                }
+                
+                // 钳位并写回
+                dataDst[i] = Math.max(0, Math.min(255, rf * 255));
+                dataDst[i+1] = Math.max(0, Math.min(255, gf * 255));
+                dataDst[i+2] = Math.max(0, Math.min(255, bf * 255));
+                dataDst[i+3] = dataSrc[i+3];
+            }
+        }
+
+        // 简单锐化 (卷积)
+        function applySharpen(imgData, amount) {
+            const w = imgData.width, h = imgData.height;
+            const src = new Uint8ClampedArray(imgData.data);
+            const kernel = [0, -1, 0, -1, 5, -1, 0, -1, 0]; // 拉普拉斯
+            const factor = amount;
+            
+            for (let y = 1; y < h-1; y++) {
+                for (let x = 1; x < w-1; x++) {
+                    const idx = (y*w + x)*4;
+                    for (let c = 0; c < 3; c++) {
+                        let val = 0;
+                        for (let ky = -1; ky <= 1; ky++) {
+                            for (let kx = -1; kx <= 1; kx++) {
+                                const i = ((y+ky)*w + (x+kx))*4 + c;
+                                val += src[i] * kernel[(ky+1)*3 + (kx+1)];
+                            }
+                        }
+                        const orig = src[idx + c];
+                        const sharp = orig + factor * (val - orig);
+                        imgData.data[idx + c] = Math.max(0, Math.min(255, sharp));
+                    }
+                }
+            }
+        }
+
+        // 颗粒
+        function applyGrain(imgData, intensity) {
+            const data = imgData.data;
+            const len = data.length;
+            const amount = intensity * 80; // 缩放因子
+            for (let i = 0; i < len; i += 4) {
+                const noise = (Math.random() - 0.5) * amount;
+                data[i] = Math.max(0, Math.min(255, data[i] + noise));
+                data[i+1] = Math.max(0, Math.min(255, data[i+1] + noise));
+                data[i+2] = Math.max(0, Math.min(255, data[i+2] + noise));
+            }
+        }
+
+        // LUT 应用 (支持内置风格 + 自定义.cube)
+        function applyLUT(imgData, filmIndex) {
+            // 如果有自定义LUT则使用自定义
+            let lut = customLUT;
+            if (!lut) {
+                lut = generatePresetLUT(filmIndex);
+            }
+            if (!lut) return imgData;
+            
+            const data = imgData.data;
+            const size = lut.size;
+            const lutData = lut.data;
+            const w = imgData.width, h = imgData.height;
+            
+            for (let i = 0; i < data.length; i += 4) {
+                let r = data[i] / 255;
+                let g = data[i+1] / 255;
+                let b = data[i+2] / 255;
+                
+                // 三线性插值查找LUT
+                const idx = sample3DLUT(r, g, b, lutData, size);
+                data[i] = idx[0];
+                data[i+1] = idx[1];
+                data[i+2] = idx[2];
+            }
+            return imgData;
+        }
+
+        function sample3DLUT(r, g, b, lutData, size) {
+            const maxIdx = size - 1;
+            const rIdx = r * maxIdx;
+            const gIdx = g * maxIdx;
+            const bIdx = b * maxIdx;
+            
+            const r0 = Math.floor(rIdx), r1 = Math.min(r0+1, maxIdx);
+            const g0 = Math.floor(gIdx), g1 = Math.min(g0+1, maxIdx);
+            const b0 = Math.floor(bIdx), b1 = Math.min(b0+1, maxIdx);
+            
+            const rd = rIdx - r0, gd = gIdx - g0, bd = bIdx - b0;
+            
+            const i000 = (b0 * size * size + g0 * size + r0) * 3;
+            const i100 = (b0 * size * size + g0 * size + r1) * 3;
+            const i010 = (b0 * size * size + g1 * size + r0) * 3;
+            const i110 = (b0 * size * size + g1 * size + r1) * 3;
+            const i001 = (b1 * size * size + g0 * size + r0) * 3;
+            const i101 = (b1 * size * size + g0 * size + r1) * 3;
+            const i011 = (b1 * size * size + g1 * size + r0) * 3;
+            const i111 = (b1 * size * size + g1 * size + r1) * 3;
+            
+            const c00 = lerp3(lutData[i000], lutData[i000+1], lutData[i000+2],
+                              lutData[i100], lutData[i100+1], lutData[i100+2], rd);
+            const c01 = lerp3(lutData[i001], lutData[i001+1], lutData[i001+2],
+                              lutData[i101], lutData[i101+1], lutData[i101+2], rd);
+            const c10 = lerp3(lutData[i010], lutData[i010+1], lutData[i010+2],
+                              lutData[i110], lutData[i110+1], lutData[i110+2], rd);
+            const c11 = lerp3(lutData[i011], lutData[i011+1], lutData[i011+2],
+                              lutData[i111], lutData[i111+1], lutData[i111+2], rd);
+            
+            const c0 = lerp3(c00[0], c00[1], c00[2], c10[0], c10[1], c10[2], gd);
+            const c1 = lerp3(c01[0], c01[1], c01[2], c11[0], c11[1], c11[2], gd);
+            return lerp3(c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], bd);
+        }
+
+        function lerp3(r1,g1,b1, r2,g2,b2, t) {
+            return [r1 + (r2-r1)*t, g1 + (g2-g1)*t, b1 + (b2-b1)*t];
+        }
+
+        // 内置8种风格 LUT 生成 (简化的33x33x33)
+        function generatePresetLUT(index) {
+            const size = 33;
+            const data = new Float32Array(size*size*size*3);
+            for (let b = 0; b < size; b++) {
+                for (let g = 0; g < size; g++) {
+                    for (let r = 0; r < size; r++) {
+                        let rf = r / (size-1);
+                        let gf = g / (size-1);
+                        let bf = b / (size-1);
+                        
+                        // 风格模拟
+                        switch(index) {
+                            case 1: // Provia
+                                rf *= 1.05; gf *= 1.05; bf *= 1.05; break;
+                            case 2: // Velvia
+                                rf = Math.pow(rf, 0.9); gf = Math.pow(gf, 0.9); bf = Math.pow(bf, 0.9); break;
+                            case 3: // Astia
+                                rf *= 0.95; gf *= 0.95; bf *= 1.02; break;
+                            case 4: // Classic Chrome
+                                rf = rf*1.1; bf = bf*0.9; break;
+                            case 5: // Pro Neg Hi
+                                rf *= 1.02; gf *= 1.02; bf *= 1.05; break;
+                            case 6: // Pro Neg Std
+                                rf *= 0.98; gf *= 0.98; break;
+                            case 7: // Acros
+                                const gray = (rf+gf+bf)/3;
+                                rf=gf=bf=gray; break;
+                            case 8: // Eterna
+                                rf *= 0.92; gf *= 0.95; bf *= 1.08; break;
+                            default: break;
+                        }
+                        const idx = (b*size*size + g*size + r)*3;
+                        data[idx] = Math.min(255, rf*255);
+                        data[idx+1] = Math.min(255, gf*255);
+                        data[idx+2] = Math.min(255, bf*255);
+                    }
+                }
+            }
+            return { data, size };
+        }
+
+        // 解析 .cube LUT 文件
+        function parseCubeLUT(text) {
+            const lines = text.split('\n');
+            let size = 33;
+            const values = [];
+            for (let line of lines) {
+                line = line.trim();
+                if (line.startsWith('LUT_3D_SIZE')) {
+                    size = parseInt(line.split(/\s+/)[1]);
+                } else if (!line.startsWith('#') && line.length > 0 && !line.startsWith('DOMAIN') && !line.startsWith('TITLE')) {
+                    const parts = line.split(/\s+/).filter(s => s.length>0);
+                    if (parts.length >= 3) {
+                        values.push(parseFloat(parts[0]), parseFloat(parts[1]), parseFloat(parts[2]));
+                    }
+                }
+            }
+            if (values.length === size*size*size*3) {
+                return { data: new Float32Array(values), size };
+            }
+            return null;
+        }
+
+        // 长按显示原图
+        function setupLongPress() {
+            let pressTimer;
+            const start = (e) => {
+                e.preventDefault();
+                pressTimer = setTimeout(() => {
+                    if (originalImageData) {
+                        ctx.putImageData(originalImageData, 0, 0);
+                        isShowingOriginal = true;
+                    }
+                }, 200);
+            };
+            const cancel = () => {
+                clearTimeout(pressTimer);
+                if (isShowingOriginal) {
+                    applyAllFilters();
+                    isShowingOriginal = false;
+                }
+            };
+            canvas.addEventListener('touchstart', start);
+            canvas.addEventListener('touchend', cancel);
+            canvas.addEventListener('touchcancel', cancel);
+            canvas.addEventListener('mousedown', start);
+            canvas.addEventListener('mouseup', cancel);
+            canvas.addEventListener('mouseleave', cancel);
+        }
+
+        // 导出
+        function exportImage() {
+            if (!currentImageData) return;
+            const link = document.createElement('a');
+            link.download = 'edited.jpg';
+            canvas.toBlob(blob => {
+                link.href = URL.createObjectURL(blob);
+                link.click();
+            }, 'image/jpeg', 0.9);
+        }
+
+        // 初始化事件
+        function init() {
+            buildUI();
+            setupLongPress();
+            
+            uploadBtn.addEventListener('click', () => fileInput.click());
+            fileInput.addEventListener('change', (e) => {
+                if (e.target.files[0]) loadImageFromFile(e.target.files[0]);
+                fileInput.value = '';
+            });
+            
+            lutUpload.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    const lut = parseCubeLUT(ev.target.result);
+                    if (lut) {
+                        customLUT = lut;
+                        alert('LUT 加载成功，已覆盖当前胶片模拟。');
+                        applyAllFilters();
+                    } else {
+                        alert('无法解析 .cube 文件');
+                    }
+                };
+                reader.readAsText(file);
+                lutUpload.value = '';
+            });
+            
+            undoBtn.addEventListener('click', undo);
+            redoBtn.addEventListener('click', redo);
+            exportBtn.addEventListener('click', exportImage);
+            
+            // 键盘快捷键
+            window.addEventListener('keydown', (e) => {
+                if (e.ctrlKey && e.key === 'z') { undo(); e.preventDefault(); }
+                if (e.ctrlKey && e.key === 'y') { redo(); e.preventDefault(); }
+            });
+            
+            updateUndoRedoButtons();
+        }
+
+        init();
+    })();
+</script>
+</body>
+</html>
